@@ -1,0 +1,378 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-serif: 'Newsreader', Georgia, Cambria, serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: #0b101b;
+    color: #dbe4f0;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-mono-readout {
+  font-family: var(--font-mono);
+}
+
+/* Subtle organic room grain */
+.room-grain {
+  background-image: radial-gradient(rgba(218, 228, 245, 0.03) 1px, transparent 0);
+  background-size: 3px 3px;
+}
+
+/* Custom slim sleepy range slider */
+.cozy-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.22);
+  outline: none;
+  cursor: pointer;
+}
+
+.cozy-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #f3e4bc;
+  border: 1.5px solid rgba(15, 23, 42, 0.75);
+  box-shadow: 0 0 10px rgba(243, 228, 188, 0.45);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.cozy-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+  background: #fbf2d6;
+}
+
+.cozy-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #f3e4bc;
+  border: 1.5px solid rgba(15, 23, 42, 0.75);
+  box-shadow: 0 0 10px rgba(243, 228, 188, 0.45);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+/* Sheer curtain subtle night breeze */
+@keyframes curtainSway {
+  0%, 100% {
+    transform: skewX(0deg) translateX(0px);
+  }
+  50% {
+    transform: skewX(1.1deg) translateX(2px);
+  }
+}
+
+.animate-curtain-left {
+  animation: curtainSway 9s ease-in-out infinite;
+  transform-origin: top left;
+}
+
+.animate-curtain-right {
+  animation: curtainSway 10.5s ease-in-out infinite reverse;
+  transform-origin: top right;
+}
+
+/* Fireplace ambient light subtle organic flicker */
+@keyframes hearthFlicker {
+  0%, 100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  22% {
+    opacity: 0.96;
+    transform: scale(1.025);
+  }
+  47% {
+    opacity: 0.82;
+    transform: scale(0.985);
+  }
+  71% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  86% {
+    opacity: 0.86;
+    transform: scale(0.99);
+  }
+}
+
+.animate-hearth-flicker {
+  animation: hearthFlicker 4.4s ease-in-out infinite;
+}
+
+/* Lamp pull-chain tug */
+@keyframes pullChainTug {
+  0% { transform: translateY(0); }
+  35% { transform: translateY(6px); }
+  70% { transform: translateY(-1px); }
+  100% { transform: translateY(0); }
+}
+
+.animate-pull-chain {
+  animation: pullChainTug 0.34s cubic-bezier(0.3, 0.8, 0.4, 1);
+}
+
+/* Steaming tea wisps */
+@keyframes steamRise {
+  0% {
+    transform: translateY(6px) translateX(0px) scaleX(0.85);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.58;
+  }
+  55% {
+    transform: translateY(-16px) translateX(4px) scaleX(1.08);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translateY(-40px) translateX(-3px) scaleX(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes steamRiseAlt {
+  0% {
+    transform: translateY(6px) translateX(0px) scaleX(0.9);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.52;
+  }
+  60% {
+    transform: translateY(-19px) translateX(-4px) scaleX(1.1);
+    opacity: 0.34;
+  }
+  100% {
+    transform: translateY(-44px) translateX(3px) scaleX(1.28);
+    opacity: 0;
+  }
+}
+
+.animate-steam-1 {
+  animation: steamRise 4.4s ease-in-out infinite;
+}
+
+.animate-steam-2 {
+  animation: steamRiseAlt 5.2s ease-in-out infinite 1.4s;
+}
+
+.animate-steam-3 {
+  animation: steamRise 4.8s ease-in-out infinite 2.7s;
+}
+
+@keyframes teaShimmer {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  35% {
+    opacity: 0.85;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.3);
+  }
+}
+
+.animate-tea-shimmer {
+  animation: teaShimmer 1.4s ease-out forwards;
+}
+
+/* Sleeping pets slow peaceful breathing */
+@keyframes dogBreathe {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1);
+  }
+  48% {
+    transform: scaleY(1.032) scaleX(1.012);
+  }
+}
+
+@keyframes catBreathe {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1);
+  }
+  46% {
+    transform: scaleY(1.04) scaleX(1.016);
+  }
+}
+
+.animate-dog-breathe {
+  animation: dogBreathe 4.9s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.animate-cat-breathe {
+  animation: catBreathe 3.8s ease-in-out infinite 0.9s;
+  transform-origin: center bottom;
+}
+
+/* Sleepy tail wag & ear twitch */
+@keyframes sleepyTailWag {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(7deg); }
+  55% { transform: rotate(-4deg); }
+  80% { transform: rotate(4deg); }
+}
+
+.animate-tail-wag {
+  animation: sleepyTailWag 0.95s ease-in-out;
+  transform-origin: 36% 78%;
+}
+
+@keyframes sleepyEarTwitch {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(-10deg); }
+  60% { transform: rotate(4deg); }
+  85% { transform: rotate(-5deg); }
+}
+
+.animate-ear-twitch {
+  animation: sleepyEarTwitch 0.65s ease-in-out;
+  transform-origin: bottom center;
+}
+
+/* Floating comfort particles (hearts & zZz) */
+@keyframes floatUpSoft {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) translateX(0px) scale(0.7);
+  }
+  20% {
+    opacity: 0.92;
+  }
+  70% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-38px) translateX(8px) scale(1.08);
+  }
+}
+
+.animate-float-soft {
+  animation: floatUpSoft 2.1s cubic-bezier(0.22, 0.7, 0.35, 1) forwards;
+}
+
+/* TV CRT power-off collapse & power-on expand */
+@keyframes crtPowerOff {
+  0% {
+    transform: scaleY(1) scaleX(1);
+    filter: brightness(1.1);
+    opacity: 1;
+  }
+  48% {
+    transform: scaleY(0.014) scaleX(1.02);
+    filter: brightness(2.6);
+    opacity: 1;
+  }
+  78% {
+    transform: scaleY(0.012) scaleX(0.08);
+    filter: brightness(3.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scaleY(0.002) scaleX(0.005);
+    filter: brightness(0);
+    opacity: 0;
+  }
+}
+
+@keyframes crtPowerOn {
+  0% {
+    transform: scaleY(0.01) scaleX(0.15);
+    filter: brightness(2.2);
+    opacity: 0.6;
+  }
+  45% {
+    transform: scaleY(0.025) scaleX(1);
+    filter: brightness(1.8);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1) scaleX(1);
+    filter: brightness(1);
+    opacity: 1;
+  }
+}
+
+.animate-crt-off {
+  animation: crtPowerOff 0.42s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.animate-crt-on {
+  animation: crtPowerOn 0.36s cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+/* Subtle CRT scanlines */
+.crt-scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(8, 12, 20, 0.22) 3px,
+    rgba(8, 12, 20, 0.22) 4px
+  );
+}
+
+/* TV dynamic wall ambilight slow breathing pulse */
+@keyframes tvAmbilightPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.96;
+    transform: scale(1.04);
+  }
+}
+
+.animate-tv-ambilight {
+  animation: tvAmbilightPulse 6.5s ease-in-out infinite;
+}
+
+/* Distant ambient bokeh twinkle */
+@keyframes bokehDrift {
+  0%, 100% {
+    opacity: 0.38;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
+.animate-bokeh {
+  animation: bokehDrift 7s ease-in-out infinite;
+}
+
+/* Scrollbar hiding for compact popovers */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

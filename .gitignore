@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+.cloudflare/
+.wrangler/
+
+# Local environment & secrets
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+
+# Logs & editor files
+*.log
+npm-debug.log*
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
