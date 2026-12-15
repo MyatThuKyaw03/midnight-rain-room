@@ -2,7 +2,8 @@
  * Procedural Ambient Audio Engine for Midnight Rain Room
  *
  * Zero external audio assets — synthesizes layered rain on glass, distant
- * rolling thunder, crackling hearth fire, and subtle micro-UI sounds purely
+ * rolling thunder, winter night wind, soft window snow gusts, crackling hearth
+ * fire, warm analog radio tuning static, and tactile micro-UI sounds purely
  * via the Web Audio API.
  */
 
@@ -42,6 +43,39 @@ const RAIN_PRESETS = {
   },
 }
 
+const WIND_PRESETS = {
+  light: {
+    lowGain: 0.19,
+    lowFreq: 155,
+    airGain: 0.09,
+    airFreq: 310,
+    lfoDepth: 55,
+    gustMinMs: 26000,
+    gustMaxMs: 48000,
+    gustPeak: 0.22,
+  },
+  steady: {
+    lowGain: 0.34,
+    lowFreq: 210,
+    airGain: 0.17,
+    airFreq: 390,
+    lfoDepth: 85,
+    gustMinMs: 15000,
+    gustMaxMs: 30000,
+    gustPeak: 0.34,
+  },
+  heavy: {
+    lowGain: 0.52,
+    lowFreq: 285,
+    airGain: 0.28,
+    airFreq: 495,
+    lfoDepth: 125,
+    gustMinMs: 8000,
+    gustMaxMs: 17500,
+    gustPeak: 0.48,
+  },
+}
+
 const FIRE_PRESETS = {
   off: { scale: 0, crackleMinMs: 1200, crackleMaxMs: 2400 },
   low: { scale: 0.42, crackleMinMs: 420, crackleMaxMs: 1350 },
@@ -63,7 +97,6 @@ function createCrossfadedBuffer(ctx, durationSec, fillChannelFn) {
     for (let i = 0; i < length; i++) {
       out[i] = raw[i]
     }
-    // Smooth overlap-add crossfade at loop seam so looping is seamless
     for (let i = 0; i < fadeSamples; i++) {
       const t = i / fadeSamples
       const fadeIn = Math.sin((t * Math.PI) / 2)
@@ -130,18 +163,31 @@ export class AmbientAudioEngine {
     this.brownBuffer = null
     this.whiteBuffer = null
 
-    // Graph nodes
+    // Master nodes
     this.masterGain = null
     this.sleepFadeGain = null
     this.uiGain = null
 
-    // Rain nodes
+    // Rain nodes (active in season === 'rain')
     this.rainMasterGain = null
+    this.rainSeasonGain = null
     this.rainBedFilter = null
     this.rainBedGain = null
     this.rainPatterFilter = null
     this.rainPatterGain = null
     this.rainSources = []
+
+    // Winter night wind nodes (active in season === 'winter')
+    this.windMasterGain = null
+    this.windSeasonGain = null
+    this.windLowFilter = null
+    this.windLowGain = null
+    this.windAirFilter = null
+    this.windAirGain = null
+    this.windAirLfo = null
+    this.windAirLfoDepth = null
+    this.windBreathLfo = null
+    this.windSources = []
 
     // Fireplace nodes
     this.fireMasterGain = null
@@ -151,25 +197,30 @@ export class AmbientAudioEngine {
     this.fireSources = []
     this.fireLfo = null
 
-    // Thunder nodes
+    // Weather accent nodes (Thunder in Rain mode / Window Gusts in Winter mode)
     this.thunderMasterGain = null
+    this.gustMasterGain = null
 
     // State
+    this.season = 'rain' // 'rain' | 'winter'
     this.rainLevel = 'steady'
     this.fireLevel = 'cozy'
-    this.rainVolume = 0.62
+    this.rainVolume = 0.62 // controls Rain in rain season & Winter Wind in winter season
     this.fireVolume = 0.48
-    this.thunderVolume = 0.45
+    this.thunderVolume = 0.45 // controls Distant Thunder (rain) / Window Gusts (winter)
     this.thunderEnabled = true
+    this.gustsEnabled = true
     this.muted = false
     this.sleepFade = 1
 
     // Callbacks & schedulers
     this.onLightning = null
+    this.onWindGust = null
     this.dropletTimer = null
     this.crackleTimer = null
     this.thunderTimer = null
-    this.lightningDelayTimers = new Set()
+    this.gustTimer = null
+    this.pendingTimers = new Set()
   }
 
   _createPanner(panValue) {
@@ -191,29 +242,35 @@ export class AmbientAudioEngine {
     this.brownBuffer = createBrownNoiseBuffer(this.ctx, 9)
     this.whiteBuffer = createWhiteNoiseBuffer(this.ctx, 1.2)
 
-    // Master output chain: Layers -> sleepFadeGain -> masterGain -> destination
+    // Master chain: Layers -> sleepFadeGain -> masterGain -> destination
     this.sleepFadeGain = this.ctx.createGain()
     this.sleepFadeGain.gain.value = this.sleepFade
 
     this.masterGain = this.ctx.createGain()
-    this.masterGain.gain.value = 0.0001 // fade in smoothly on start()
+    this.masterGain.gain.value = 0.0001
 
     this.sleepFadeGain.connect(this.masterGain)
     this.masterGain.connect(this.ctx.destination)
 
-    // Micro-UI gain (gentle tactile sounds bypass sleep fade slightly, respect mute)
+    // Micro-UI gain
     this.uiGain = this.ctx.createGain()
     this.uiGain.gain.value = 0.55
     this.uiGain.connect(this.masterGain)
 
-    // --- 1. RAIN LAYER (slightly left-panned toward window) ---
+    // Shared window panner (slightly left toward the bedroom window)
+    const windowPanner = this._createPanner(-0.22)
+    windowPanner.connect(this.sleepFadeGain)
+
+    // --- 1. RAIN LAYER (Rainy Night) ---
     this.rainMasterGain = this.ctx.createGain()
     this.rainMasterGain.gain.value = this.rainVolume
-    const rainPanner = this._createPanner(-0.22)
-    this.rainMasterGain.connect(rainPanner)
-    rainPanner.connect(this.sleepFadeGain)
 
-    // Muffled exterior rain bed (brown noise -> lowpass)
+    this.rainSeasonGain = this.ctx.createGain()
+    this.rainSeasonGain.gain.value = this.season === 'rain' ? 1.0 : 0.0001
+
+    this.rainMasterGain.connect(this.rainSeasonGain)
+    this.rainSeasonGain.connect(windowPanner)
+
     const rainBedSrc = this.ctx.createBufferSource()
     rainBedSrc.buffer = this.brownBuffer
     rainBedSrc.loop = true
@@ -230,7 +287,6 @@ export class AmbientAudioEngine {
     this.rainBedFilter.connect(this.rainBedGain)
     this.rainBedGain.connect(this.rainMasterGain)
 
-    // Airy window patter (pink noise -> bandpass)
     const rainPatterSrc = this.ctx.createBufferSource()
     rainPatterSrc.buffer = this.pinkBuffer
     rainPatterSrc.loop = true
@@ -251,7 +307,76 @@ export class AmbientAudioEngine {
     rainPatterSrc.start(0.4)
     this.rainSources = [rainBedSrc, rainPatterSrc]
 
-    // --- 2. FIREPLACE LAYER (slightly right-panned toward hearth) ---
+    // --- 2. WINTER NIGHT WIND LAYER (Winter Snow) ---
+    this.windMasterGain = this.ctx.createGain()
+    this.windMasterGain.gain.value = this.rainVolume
+
+    this.windSeasonGain = this.ctx.createGain()
+    this.windSeasonGain.gain.value = this.season === 'winter' ? 1.0 : 0.0001
+
+    this.windMasterGain.connect(this.windSeasonGain)
+    this.windSeasonGain.connect(windowPanner)
+
+    const windPreset = WIND_PRESETS[this.rainLevel]
+
+    // Deep soft exterior cold air hum (brown noise -> warm lowpass)
+    const windLowSrc = this.ctx.createBufferSource()
+    windLowSrc.buffer = this.brownBuffer
+    windLowSrc.loop = true
+
+    this.windLowFilter = this.ctx.createBiquadFilter()
+    this.windLowFilter.type = 'lowpass'
+    this.windLowFilter.frequency.value = windPreset.lowFreq
+    this.windLowFilter.Q.value = 0.7
+
+    this.windLowGain = this.ctx.createGain()
+    this.windLowGain.gain.value = windPreset.lowGain
+
+    windLowSrc.connect(this.windLowFilter)
+    this.windLowFilter.connect(this.windLowGain)
+    this.windLowGain.connect(this.windMasterGain)
+
+    // Gently sighing snow breeze outside glass (pink noise -> slow modulated bandpass, never shrill)
+    const windAirSrc = this.ctx.createBufferSource()
+    windAirSrc.buffer = this.pinkBuffer
+    windAirSrc.loop = true
+
+    this.windAirFilter = this.ctx.createBiquadFilter()
+    this.windAirFilter.type = 'bandpass'
+    this.windAirFilter.frequency.value = windPreset.airFreq
+    this.windAirFilter.Q.value = 1.35
+
+    this.windAirGain = this.ctx.createGain()
+    this.windAirGain.gain.value = windPreset.airGain
+
+    this.windAirLfo = this.ctx.createOscillator()
+    this.windAirLfo.type = 'sine'
+    this.windAirLfo.frequency.value = 0.085
+    this.windAirLfoDepth = this.ctx.createGain()
+    this.windAirLfoDepth.gain.value = windPreset.lfoDepth
+    this.windAirLfo.connect(this.windAirLfoDepth)
+    this.windAirLfoDepth.connect(this.windAirFilter.frequency)
+
+    // Ultra-slow gentle swell LFO on winter air amplitude
+    this.windBreathLfo = this.ctx.createOscillator()
+    this.windBreathLfo.type = 'sine'
+    this.windBreathLfo.frequency.value = 0.13
+    const windBreathDepth = this.ctx.createGain()
+    windBreathDepth.gain.value = 0.045
+    this.windBreathLfo.connect(windBreathDepth)
+    windBreathDepth.connect(this.windAirGain.gain)
+
+    windAirSrc.connect(this.windAirFilter)
+    this.windAirFilter.connect(this.windAirGain)
+    this.windAirGain.connect(this.windMasterGain)
+
+    windLowSrc.start(1.7)
+    windAirSrc.start(2.3)
+    this.windAirLfo.start(0)
+    this.windBreathLfo.start(0)
+    this.windSources = [windLowSrc, windAirSrc]
+
+    // --- 3. FIREPLACE LAYER (slightly right-panned toward corner hearth) ---
     this.fireMasterGain = this.ctx.createGain()
     this.fireMasterGain.gain.value = this.fireVolume
 
@@ -263,7 +388,6 @@ export class AmbientAudioEngine {
     this.fireMasterGain.connect(firePanner)
     firePanner.connect(this.sleepFadeGain)
 
-    // Warm hearth rumble bed
     const fireBedSrc = this.ctx.createBufferSource()
     fireBedSrc.buffer = this.brownBuffer
     fireBedSrc.loop = true
@@ -276,7 +400,6 @@ export class AmbientAudioEngine {
     this.fireBedGain = this.ctx.createGain()
     this.fireBedGain.gain.value = 0.34
 
-    // Subtle organic flame flutter LFO on lowpass cutoff
     this.fireLfo = this.ctx.createOscillator()
     this.fireLfo.type = 'sine'
     this.fireLfo.frequency.value = 0.31
@@ -293,12 +416,16 @@ export class AmbientAudioEngine {
     this.fireLfo.start(0)
     this.fireSources = [fireBedSrc]
 
-    // --- 3. DISTANT THUNDER LAYER ---
+    // --- 4. DISTANT THUNDER (Rain) & WINDOW GUSTS (Winter) ---
     this.thunderMasterGain = this.ctx.createGain()
-    this.thunderMasterGain.gain.value = this.thunderEnabled
-      ? this.thunderVolume
-      : 0
+    this.thunderMasterGain.gain.value =
+      this.season === 'rain' && this.thunderEnabled ? this.thunderVolume : 0.0001
     this.thunderMasterGain.connect(this.sleepFadeGain)
+
+    this.gustMasterGain = this.ctx.createGain()
+    this.gustMasterGain.gain.value =
+      this.season === 'winter' && this.gustsEnabled ? this.thunderVolume : 0.0001
+    this.gustMasterGain.connect(windowPanner)
 
     this.initialized = true
   }
@@ -324,13 +451,77 @@ export class AmbientAudioEngine {
     this.masterGain.gain.cancelScheduledValues(now)
     this.masterGain.gain.setTargetAtTime(targetMaster, now, 0.55)
 
-    this._scheduleDroplet()
+    this._syncSeasonSchedulers()
     this._scheduleCrackle()
-    this._scheduleThunder()
   }
 
   setOnLightning(callback) {
     this.onLightning = callback
+  }
+
+  setOnWindGust(callback) {
+    this.onWindGust = callback
+  }
+
+  /**
+   * Crossfades cleanly between Rainy Night ('rain') and Winter Snow ('winter')
+   * and immediately cancels inactive weather timers so zero layers leak.
+   */
+  setSeason(season) {
+    if (season !== 'rain' && season !== 'winter') return
+    if (this.season === season && this.initialized) return
+    this.season = season
+
+    // Cancel any pending season-specific delayed events immediately
+    this._clearTimer('dropletTimer')
+    this._clearTimer('thunderTimer')
+    this._clearTimer('gustTimer')
+    this.pendingTimers.forEach((id) => clearTimeout(id))
+    this.pendingTimers.clear()
+
+    if (this.initialized && this.ctx) {
+      const now = this.ctx.currentTime
+      const isRain = season === 'rain'
+
+      this.rainSeasonGain.gain.cancelScheduledValues(now)
+      this.rainSeasonGain.gain.setTargetAtTime(isRain ? 1.0 : 0.0001, now, 0.34)
+
+      this.windSeasonGain.gain.cancelScheduledValues(now)
+      this.windSeasonGain.gain.setTargetAtTime(isRain ? 0.0001 : 1.0, now, 0.34)
+
+      this.thunderMasterGain.gain.cancelScheduledValues(now)
+      this.thunderMasterGain.gain.setTargetAtTime(
+        isRain && this.thunderEnabled ? this.thunderVolume : 0.0001,
+        now,
+        0.25
+      )
+
+      this.gustMasterGain.gain.cancelScheduledValues(now)
+      this.gustMasterGain.gain.setTargetAtTime(
+        !isRain && this.gustsEnabled ? this.thunderVolume : 0.0001,
+        now,
+        0.25
+      )
+    }
+
+    if (this.running) {
+      this._syncSeasonSchedulers()
+    }
+  }
+
+  _syncSeasonSchedulers() {
+    this._clearTimer('dropletTimer')
+    this._clearTimer('thunderTimer')
+    this._clearTimer('gustTimer')
+
+    if (!this.running || this.disposed) return
+
+    if (this.season === 'rain') {
+      this._scheduleDroplet()
+      if (this.thunderEnabled) this._scheduleThunder()
+    } else {
+      if (this.gustsEnabled) this._scheduleWindowGust()
+    }
   }
 
   setRainLevel(level) {
@@ -338,17 +529,23 @@ export class AmbientAudioEngine {
     this.rainLevel = level
     if (!this.initialized || !this.ctx) return
 
-    const preset = RAIN_PRESETS[level]
+    const rainPreset = RAIN_PRESETS[level]
+    const windPreset = WIND_PRESETS[level]
     const now = this.ctx.currentTime
-    this.rainBedFilter.frequency.setTargetAtTime(preset.bedFreq, now, 0.45)
-    this.rainBedGain.gain.setTargetAtTime(preset.bedGain, now, 0.45)
-    this.rainPatterFilter.frequency.setTargetAtTime(preset.patterFreq, now, 0.45)
-    this.rainPatterGain.gain.setTargetAtTime(preset.patterGain, now, 0.45)
 
-    // Reschedule thunder cadence if switching into heavy downpour
+    this.rainBedFilter.frequency.setTargetAtTime(rainPreset.bedFreq, now, 0.45)
+    this.rainBedGain.gain.setTargetAtTime(rainPreset.bedGain, now, 0.45)
+    this.rainPatterFilter.frequency.setTargetAtTime(rainPreset.patterFreq, now, 0.45)
+    this.rainPatterGain.gain.setTargetAtTime(rainPreset.patterGain, now, 0.45)
+
+    this.windLowFilter.frequency.setTargetAtTime(windPreset.lowFreq, now, 0.5)
+    this.windLowGain.gain.setTargetAtTime(windPreset.lowGain, now, 0.5)
+    this.windAirFilter.frequency.setTargetAtTime(windPreset.airFreq, now, 0.5)
+    this.windAirGain.gain.setTargetAtTime(windPreset.airGain, now, 0.5)
+    this.windAirLfoDepth.gain.setTargetAtTime(windPreset.lfoDepth, now, 0.5)
+
     if (this.running) {
-      this._clearTimer('thunderTimer')
-      this._scheduleThunder()
+      this._syncSeasonSchedulers()
     }
   }
 
@@ -365,11 +562,9 @@ export class AmbientAudioEngine {
   setRainVolume(val) {
     this.rainVolume = Math.max(0, Math.min(1, val))
     if (this.initialized && this.ctx) {
-      this.rainMasterGain.gain.setTargetAtTime(
-        this.rainVolume,
-        this.ctx.currentTime,
-        0.08
-      )
+      const now = this.ctx.currentTime
+      this.rainMasterGain.gain.setTargetAtTime(this.rainVolume, now, 0.08)
+      this.windMasterGain.gain.setTargetAtTime(this.rainVolume, now, 0.08)
     }
   }
 
@@ -387,30 +582,51 @@ export class AmbientAudioEngine {
   setThunderVolume(val) {
     this.thunderVolume = Math.max(0, Math.min(1, val))
     if (this.initialized && this.ctx) {
-      const target = this.thunderEnabled ? this.thunderVolume : 0
-      this.thunderMasterGain.gain.setTargetAtTime(
-        target,
-        this.ctx.currentTime,
-        0.12
-      )
+      const now = this.ctx.currentTime
+      const thunderTarget =
+        this.season === 'rain' && this.thunderEnabled
+          ? this.thunderVolume
+          : 0.0001
+      const gustTarget =
+        this.season === 'winter' && this.gustsEnabled
+          ? this.thunderVolume
+          : 0.0001
+      this.thunderMasterGain.gain.setTargetAtTime(thunderTarget, now, 0.12)
+      this.gustMasterGain.gain.setTargetAtTime(gustTarget, now, 0.12)
     }
   }
 
   setThunderEnabled(enabled) {
     this.thunderEnabled = Boolean(enabled)
     if (this.initialized && this.ctx) {
-      const target = this.thunderEnabled ? this.thunderVolume : 0
+      const target =
+        this.season === 'rain' && this.thunderEnabled
+          ? this.thunderVolume
+          : 0.0001
       this.thunderMasterGain.gain.setTargetAtTime(
         target,
         this.ctx.currentTime,
         0.2
       )
     }
-    if (this.running) {
+    if (this.running && this.season === 'rain') {
       this._clearTimer('thunderTimer')
-      if (this.thunderEnabled) {
-        this._scheduleThunder()
-      }
+      if (this.thunderEnabled) this._scheduleThunder()
+    }
+  }
+
+  setGustsEnabled(enabled) {
+    this.gustsEnabled = Boolean(enabled)
+    if (this.initialized && this.ctx) {
+      const target =
+        this.season === 'winter' && this.gustsEnabled
+          ? this.thunderVolume
+          : 0.0001
+      this.gustMasterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.2)
+    }
+    if (this.running && this.season === 'winter') {
+      this._clearTimer('gustTimer')
+      if (this.gustsEnabled) this._scheduleWindowGust()
     }
   }
 
@@ -433,6 +649,22 @@ export class AmbientAudioEngine {
     }
   }
 
+  getDebugState() {
+    return {
+      season: this.season,
+      running: this.running,
+      initialized: this.initialized,
+      rainSeasonGain: this.rainSeasonGain?.gain.value ?? 0,
+      windSeasonGain: this.windSeasonGain?.gain.value ?? 0,
+      activeTimers: {
+        droplet: Boolean(this.dropletTimer),
+        thunder: Boolean(this.thunderTimer),
+        gust: Boolean(this.gustTimer),
+        crackle: Boolean(this.crackleTimer),
+      },
+    }
+  }
+
   // --- Organic Event Schedulers ---
 
   _clearTimer(key) {
@@ -444,7 +676,7 @@ export class AmbientAudioEngine {
 
   _scheduleDroplet() {
     this._clearTimer('dropletTimer')
-    if (!this.running || this.disposed) return
+    if (!this.running || this.disposed || this.season !== 'rain') return
 
     const preset = RAIN_PRESETS[this.rainLevel]
     const delay =
@@ -452,7 +684,7 @@ export class AmbientAudioEngine {
       Math.random() * (preset.dropletMaxMs - preset.dropletMinMs)
 
     this.dropletTimer = setTimeout(() => {
-      if (!this.running || this.disposed) return
+      if (!this.running || this.disposed || this.season !== 'rain') return
       if (this.rainVolume > 0.02 && !this.muted && this.sleepFade > 0.02) {
         this._spawnGlassDroplet(preset.dropletGain)
       }
@@ -461,10 +693,9 @@ export class AmbientAudioEngine {
   }
 
   _spawnGlassDroplet(baseGain) {
-    if (!this.ctx || this.ctx.state !== 'running') return
+    if (!this.ctx || this.ctx.state !== 'running' || this.season !== 'rain') return
     const now = this.ctx.currentTime
 
-    // Delicate water-drop resonance on glass pane
     const osc = this.ctx.createOscillator()
     const env = this.ctx.createGain()
     const filter = this.ctx.createBiquadFilter()
@@ -481,7 +712,10 @@ export class AmbientAudioEngine {
     const peak = baseGain * (0.45 + Math.random() * 0.85)
     env.gain.setValueAtTime(0.0001, now)
     env.gain.linearRampToValueAtTime(peak, now + 0.003)
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.028 + Math.random() * 0.014)
+    env.gain.exponentialRampToValueAtTime(
+      0.0001,
+      now + 0.028 + Math.random() * 0.014
+    )
 
     osc.connect(filter)
     filter.connect(env)
@@ -509,13 +743,12 @@ export class AmbientAudioEngine {
         this.sleepFade > 0.02
       ) {
         this._spawnWoodCrackle()
-        // Occasional natural double-pop
         if (Math.random() < 0.28) {
           const secondTimer = setTimeout(() => {
-            this.lightningDelayTimers.delete(secondTimer)
+            this.pendingTimers.delete(secondTimer)
             if (this.running && !this.disposed) this._spawnWoodCrackle(true)
           }, 35 + Math.random() * 75)
-          this.lightningDelayTimers.add(secondTimer)
+          this.pendingTimers.add(secondTimer)
         }
       }
       this._scheduleCrackle()
@@ -560,7 +793,14 @@ export class AmbientAudioEngine {
 
   _scheduleThunder() {
     this._clearTimer('thunderTimer')
-    if (!this.running || this.disposed || !this.thunderEnabled) return
+    if (
+      !this.running ||
+      this.disposed ||
+      this.season !== 'rain' ||
+      !this.thunderEnabled
+    ) {
+      return
+    }
 
     const preset = RAIN_PRESETS[this.rainLevel]
     const delay =
@@ -568,7 +808,7 @@ export class AmbientAudioEngine {
       Math.random() * (preset.thunderMaxMs - preset.thunderMinMs)
 
     this.thunderTimer = setTimeout(() => {
-      if (!this.running || this.disposed) return
+      if (!this.running || this.disposed || this.season !== 'rain') return
       if (
         this.thunderEnabled &&
         this.thunderVolume > 0.02 &&
@@ -582,21 +822,29 @@ export class AmbientAudioEngine {
   }
 
   triggerDistantThunder() {
-    if (!this.ctx || this.ctx.state !== 'running' || !this.brownBuffer) return
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.brownBuffer ||
+      this.season !== 'rain'
+    ) {
+      return
+    }
     const strength = 0.55 + Math.random() * 0.45
 
-    // Flash faint distant sky light in heavy downpour before the rumble reaches the room
     if (this.rainLevel === 'heavy' && typeof this.onLightning === 'function') {
       this.onLightning(strength)
     }
 
     const soundDelayMs = 550 + Math.random() * 1100
     const delayId = setTimeout(() => {
-      this.lightningDelayTimers.delete(delayId)
-      if (!this.running || this.disposed || !this.ctx) return
+      this.pendingTimers.delete(delayId)
+      if (!this.running || this.disposed || !this.ctx || this.season !== 'rain') {
+        return
+      }
       this._synthesizeThunderRumble(strength)
     }, soundDelayMs)
-    this.lightningDelayTimers.add(delayId)
+    this.pendingTimers.add(delayId)
   }
 
   _synthesizeThunderRumble(strength = 0.75) {
@@ -632,6 +880,83 @@ export class AmbientAudioEngine {
     src.stop(now + totalDur + 0.1)
   }
 
+  _scheduleWindowGust() {
+    this._clearTimer('gustTimer')
+    if (
+      !this.running ||
+      this.disposed ||
+      this.season !== 'winter' ||
+      !this.gustsEnabled
+    ) {
+      return
+    }
+
+    const preset = WIND_PRESETS[this.rainLevel]
+    const delay =
+      preset.gustMinMs + Math.random() * (preset.gustMaxMs - preset.gustMinMs)
+
+    this.gustTimer = setTimeout(() => {
+      if (!this.running || this.disposed || this.season !== 'winter') return
+      if (
+        this.gustsEnabled &&
+        this.thunderVolume > 0.02 &&
+        !this.muted &&
+        this.sleepFade > 0.04
+      ) {
+        this.triggerWindowGust()
+      }
+      this._scheduleWindowGust()
+    }, delay)
+  }
+
+  triggerWindowGust() {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.pinkBuffer ||
+      this.season !== 'winter'
+    ) {
+      return
+    }
+
+    const preset = WIND_PRESETS[this.rainLevel]
+    const strength = 0.65 + Math.random() * 0.35
+    const now = this.ctx.currentTime
+    const totalDur = 2.8 + Math.random() * 1.9
+
+    if (typeof this.onWindGust === 'function') {
+      this.onWindGust(strength)
+    }
+
+    const src = this.ctx.createBufferSource()
+    src.buffer = this.pinkBuffer
+    src.loop = true
+
+    const bp = this.ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(220, now)
+    bp.frequency.exponentialRampToValueAtTime(
+      390 + Math.random() * 135,
+      now + totalDur * 0.42
+    )
+    bp.frequency.exponentialRampToValueAtTime(200, now + totalDur)
+    bp.Q.value = 1.25
+
+    const env = this.ctx.createGain()
+    const peak = preset.gustPeak * strength
+    env.gain.setValueAtTime(0.0001, now)
+    env.gain.linearRampToValueAtTime(peak, now + totalDur * 0.38)
+    env.gain.linearRampToValueAtTime(peak * 0.65, now + totalDur * 0.66)
+    env.gain.exponentialRampToValueAtTime(0.0001, now + totalDur)
+
+    src.connect(bp)
+    bp.connect(env)
+    env.connect(this.gustMasterGain)
+
+    src.start(now, Math.random() * 4)
+    src.stop(now + totalDur + 0.1)
+  }
+
   // --- Tactile Micro-UI Sounds ---
 
   playLampClick(turningOn = true) {
@@ -643,8 +968,6 @@ export class AmbientAudioEngine {
     }
 
     const now = this.ctx.currentTime
-
-    // Two tiny mechanical pull-chain click transients
     const freqs = turningOn ? [2100, 3200] : [1750, 1300]
     freqs.forEach((freq, idx) => {
       const t = now + idx * 0.016
@@ -702,6 +1025,61 @@ export class AmbientAudioEngine {
     src.start(now, Math.random() * 0.4, dur + 0.02)
   }
 
+  /**
+   * Brief (~300ms) warm analog wooden tabletop radio tuning static & dial sweep.
+   */
+  playRadioTuneStatic() {
+    if (this.disposed) return
+    if (!this.initialized) this.init()
+    if (!this.ctx || !this.whiteBuffer || this.muted) return
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {})
+    }
+
+    const now = this.ctx.currentTime
+    const dur = 0.31
+    const radioPanner = this._createPanner(0.26)
+    radioPanner.connect(this.uiGain)
+
+    // Warm mid-bandpassed analog static sweep
+    const noiseSrc = this.ctx.createBufferSource()
+    noiseSrc.buffer = this.whiteBuffer
+
+    const bp = this.ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(820, now)
+    bp.frequency.exponentialRampToValueAtTime(1580, now + dur * 0.48)
+    bp.frequency.exponentialRampToValueAtTime(920, now + dur)
+    bp.Q.value = 1.25
+
+    const noiseEnv = this.ctx.createGain()
+    noiseEnv.gain.setValueAtTime(0.0001, now)
+    noiseEnv.gain.linearRampToValueAtTime(0.13, now + 0.03)
+    noiseEnv.gain.linearRampToValueAtTime(0.09, now + dur * 0.68)
+    noiseEnv.gain.exponentialRampToValueAtTime(0.0001, now + dur)
+
+    noiseSrc.connect(bp)
+    bp.connect(noiseEnv)
+    noiseEnv.connect(radioPanner)
+    noiseSrc.start(now, Math.random() * 0.4, dur + 0.03)
+
+    // Subtle nostalgic FM heterodyne dial sweep whisper
+    const whistle = this.ctx.createOscillator()
+    whistle.type = 'sine'
+    whistle.frequency.setValueAtTime(1420, now + 0.02)
+    whistle.frequency.exponentialRampToValueAtTime(860, now + dur * 0.85)
+
+    const whistleEnv = this.ctx.createGain()
+    whistleEnv.gain.setValueAtTime(0.0001, now)
+    whistleEnv.gain.linearRampToValueAtTime(0.012, now + 0.07)
+    whistleEnv.gain.exponentialRampToValueAtTime(0.0001, now + dur * 0.88)
+
+    whistle.connect(whistleEnv)
+    whistleEnv.connect(radioPanner)
+    whistle.start(now)
+    whistle.stop(now + dur)
+  }
+
   playTeaShimmer() {
     if (!this.initialized || !this.ctx || this.muted) return
     if (this.ctx.state !== 'running') return
@@ -714,7 +1092,10 @@ export class AmbientAudioEngine {
 
       const env = this.ctx.createGain()
       env.gain.setValueAtTime(0.0001, now + i * 0.06)
-      env.gain.linearRampToValueAtTime(i === 0 ? 0.032 : 0.018, now + i * 0.06 + 0.08)
+      env.gain.linearRampToValueAtTime(
+        i === 0 ? 0.032 : 0.018,
+        now + i * 0.06 + 0.08
+      )
       env.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.06 + 0.65)
 
       osc.connect(env)
@@ -733,7 +1114,6 @@ export class AmbientAudioEngine {
     const env = this.ctx.createGain()
 
     if (petType === 'cat') {
-      // Soft quiet purr hum
       osc.type = 'triangle'
       osc.frequency.setValueAtTime(118, now)
       const lfo = this.ctx.createOscillator()
@@ -754,7 +1134,6 @@ export class AmbientAudioEngine {
       lfo.stop(now + 0.72)
       osc.stop(now + 0.72)
     } else {
-      // Gentle cozy soft sigh tone
       osc.type = 'sine'
       osc.frequency.setValueAtTime(210, now)
       osc.frequency.exponentialRampToValueAtTime(145, now + 0.42)
@@ -776,13 +1155,17 @@ export class AmbientAudioEngine {
     this._clearTimer('dropletTimer')
     this._clearTimer('crackleTimer')
     this._clearTimer('thunderTimer')
-    this.lightningDelayTimers.forEach((id) => clearTimeout(id))
-    this.lightningDelayTimers.clear()
+    this._clearTimer('gustTimer')
+    this.pendingTimers.forEach((id) => clearTimeout(id))
+    this.pendingTimers.clear()
 
     try {
       this.rainSources.forEach((s) => s.stop())
+      this.windSources.forEach((s) => s.stop())
       this.fireSources.forEach((s) => s.stop())
       if (this.fireLfo) this.fireLfo.stop()
+      if (this.windAirLfo) this.windAirLfo.stop()
+      if (this.windBreathLfo) this.windBreathLfo.stop()
     } catch {
       // Ignore already stopped sources
     }

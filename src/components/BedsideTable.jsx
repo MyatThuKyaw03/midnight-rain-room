@@ -8,6 +8,7 @@ const LAMP_BRIGHTNESS = {
 
 export default function BedsideTable({
   lampState = 'soft',
+  season = 'rain',
   sleepFade = 1,
   onToggleLamp,
   onRefreshTea,
@@ -309,33 +310,50 @@ export default function BedsideTable({
               />
             )}
 
-            {/* Delicate rising, curling steam wisps */}
+            {/* Delicate rising, curling steam wisps (extra cozy & visible in Winter Snow) */}
             <g
-              stroke="#ede7d8"
+              stroke={season === 'winter' ? '#f7f1e3' : '#ede7d8'}
               fill="none"
               strokeLinecap="round"
               style={{
                 opacity: teaRefreshed
-                  ? Math.max(0.28, sleepFade * 0.95)
-                  : Math.max(0.18, sleepFade * 0.62),
-                transition: 'opacity 700ms ease',
+                  ? Math.max(0.34, sleepFade * 0.98)
+                  : Math.max(
+                      0.2,
+                      sleepFade * (season === 'winter' ? 0.84 : 0.62)
+                    ),
+                transition: 'opacity 900ms ease, stroke 900ms ease',
               }}
             >
               <path
                 d="M179 109 C174 98, 185 90, 180 79 C177 72, 183 65, 181 58"
-                strokeWidth={teaRefreshed ? '2.2' : '1.7'}
+                strokeWidth={
+                  teaRefreshed ? '2.4' : season === 'winter' ? '2.1' : '1.7'
+                }
                 className="animate-steam-1"
               />
               <path
                 d="M189 108 C195 97, 184 87, 191 75 C195 68, 187 60, 191 53"
-                strokeWidth={teaRefreshed ? '2.4' : '1.8'}
+                strokeWidth={
+                  teaRefreshed ? '2.6' : season === 'winter' ? '2.2' : '1.8'
+                }
                 className="animate-steam-2"
               />
               <path
                 d="M198 110 C193 100, 203 91, 197 80"
-                strokeWidth={teaRefreshed ? '1.9' : '1.4'}
+                strokeWidth={
+                  teaRefreshed ? '2.1' : season === 'winter' ? '1.8' : '1.4'
+                }
                 className="animate-steam-3"
               />
+              {season === 'winter' && (
+                <path
+                  d="M184 107 C179 94, 193 83, 186 68 C183 61, 188 53, 186 46"
+                  strokeWidth="1.5"
+                  opacity="0.72"
+                  className="animate-steam-2"
+                />
+              )}
             </g>
 
             {/* Woven cork coaster */}

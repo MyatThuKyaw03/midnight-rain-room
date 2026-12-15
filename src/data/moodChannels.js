@@ -13,6 +13,12 @@ export const RAIN_LEVELS = [
   { id: 'heavy', label: 'Heavy Downpour', shortLabel: 'Downpour' },
 ]
 
+export const SNOW_LEVELS = [
+  { id: 'light', label: 'Light Flurries', shortLabel: 'Flurries' },
+  { id: 'steady', label: 'Steady Snowfall', shortLabel: 'Steady' },
+  { id: 'heavy', label: 'Winter Blizzard', shortLabel: 'Blizzard' },
+]
+
 export const FIRE_LEVELS = [
   { id: 'off', label: 'Off', intensity: 0 },
   { id: 'low', label: 'Soft Embers', intensity: 0.4 },

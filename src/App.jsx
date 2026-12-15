@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CloudRain, Moon, Sparkles } from 'lucide-react'
+import { CloudRain, Moon, Radio, Snowflake, Sparkles } from 'lucide-react'
 import { AmbientAudioEngine } from './audio/ambientEngine'
 import BedsideTable from './components/BedsideTable'
 import ControlDock from './components/ControlDock'
@@ -14,6 +14,11 @@ import {
   getMoodById,
   parseYouTubeInput,
 } from './data/moodChannels'
+import {
+  FALLBACK_MYANMAR_STATIONS,
+  fetchMyanmarStations,
+  parseCustomStreamUrl,
+} from './services/myanmarRadio'
 import { buildShareVibeUrl, parseRoomStateFromUrl } from './utils/urlState'
 
 const FIRE_INTENSITY_MAP = {
@@ -29,12 +34,27 @@ const LAMP_BRIGHTNESS_MAP = {
   off: 0,
 }
 
+function findInitialStationIndex(stations, stationParam) {
+  if (!stationParam || !stations.length) return 0
+  const asNum = Number(stationParam)
+  if (Number.isInteger(asNum) && asNum >= 0 && asNum < stations.length) {
+    return asNum
+  }
+  const needle = stationParam.toLowerCase().trim()
+  const idx = stations.findIndex(
+    (s) =>
+      s.name.toLowerCase() === needle ||
+      s.name.toLowerCase().includes(needle)
+  )
+  return idx >= 0 ? idx : 0
+}
+
 export default function App() {
   // Hydrate initial room state from shareable URL query parameters if present
   const initialParsed = useMemo(() => parseRoomStateFromUrl(), [])
   const initState = initialParsed.state
 
-  // Entry overlay state (unlocks Web Audio + YouTube playback cleanly on click)
+  // Entry overlay state (unlocks Web Audio + YouTube + Radio playback cleanly)
   const [hasEntered, setHasEntered] = useState(false)
 
   // Core room & shareable vibe state
@@ -44,6 +64,7 @@ export default function App() {
   const [customPlaylistId, setCustomPlaylistId] = useState(
     initState.customPlaylistId
   )
+  const [season, setSeason] = useState(initState.season)
   const [rainLevel, setRainLevel] = useState(initState.rain)
   const [fireLevel, setFireLevel] = useState(initState.fire)
   const [lampState, setLampState] = useState(initState.lamp)
@@ -52,18 +73,38 @@ export default function App() {
   // TV & visual toggles
   const [tvPower, setTvPower] = useState(true)
   const [tvPlaying, setTvPlaying] = useState(false)
+  const [tvMuted, setTvMuted] = useState(false)
   const [scanlines, setScanlines] = useState(true)
+
+  // Vintage Myanmar FM Radio state
+  const [radioStations, setRadioStations] = useState(FALLBACK_MYANMAR_STATIONS)
+  const [radioStationsLoading, setRadioStationsLoading] = useState(true)
+  const [radioStationIndex, setRadioStationIndex] = useState(() =>
+    findInitialStationIndex(
+      FALLBACK_MYANMAR_STATIONS,
+      initState.radioStationParam
+    )
+  )
+  const [radioCustomStream, setRadioCustomStream] = useState(
+    initState.radioCustomStream
+  )
+  const [radioOn, setRadioOn] = useState(initState.radioOn)
+  const [radioStatus, setRadioStatus] = useState('off') // 'off' | 'tuning' | 'playing' | 'weak'
+  const [radioVolume, setRadioVolume] = useState(0.58)
+  const [radioTuneNonce, setRadioTuneNonce] = useState(0)
 
   // Procedural audio mixer volumes
   const [rainVolume, setRainVolume] = useState(0.62)
   const [fireVolume, setFireVolume] = useState(0.48)
   const [thunderVolume, setThunderVolume] = useState(0.45)
   const [thunderEnabled, setThunderEnabled] = useState(true)
+  const [gustsEnabled, setGustsEnabled] = useState(true)
   const [tvVolume, setTvVolume] = useState(0.65)
   const [muted, setMuted] = useState(false)
 
-  // Distant lightning visual pulse synced to Web Audio thunder
+  // Distant lightning & winter wind gust visual pulses
   const [lightningFlash, setLightningFlash] = useState(0)
+  const [windGustPulse, setWindGustPulse] = useState(0)
 
   // Floating dock visibility, Zen mode & active popover panel
   const [dockVisible, setDockVisible] = useState(true)
@@ -82,10 +123,15 @@ export default function App() {
   const [justCopied, setJustCopied] = useState(false)
 
   const audioEngineRef = useRef(null)
+  const radioAudioRef = useRef(null)
+  const radioStallTimerRef = useRef(null)
+  const radioAutoRetryTimerRef = useRef(null)
+  const radioAutoRetryCountRef = useRef(0)
   const tvRef = useRef(null)
   const inactivityTimerRef = useRef(null)
   const toastTimerRef = useRef(null)
   const lightningDecayRef = useRef(null)
+  const gustDecayRef = useRef(null)
   const sleepEndAtRef = useRef(0)
 
   const currentMood = useMemo(() => getMoodById(mood), [mood])
@@ -93,6 +139,13 @@ export default function App() {
     const list = currentMood.channels
     return list[channelIndex % list.length] || list[0]
   }, [currentMood, channelIndex])
+
+  const activeRadioStation = useMemo(() => {
+    if (!radioStations.length) return FALLBACK_MYANMAR_STATIONS[0]
+    return radioStations[radioStationIndex % radioStations.length]
+  }, [radioStations, radioStationIndex])
+
+  const activeRadioUrl = radioCustomStream || activeRadioStation?.url || ''
 
   const activeVideoId = customVideoId || currentChannel?.id || ''
   const channelNumber = customPlaylistId
@@ -104,10 +157,33 @@ export default function App() {
   const showToast = useCallback((message) => {
     setToastMsg(message)
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2900)
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 3200)
   }, [])
 
-  // Trigger a soft double-pulse distant lightning flash in the window & room moonlight
+  // Fetch live HTTPS Myanmar FM radio stations from Radio Browser on load
+  useEffect(() => {
+    let active = true
+    fetchMyanmarStations()
+      .then(({ stations }) => {
+        if (!active || !stations.length) return
+        setRadioStations(stations)
+        if (initState.radioStationParam) {
+          setRadioStationIndex(
+            findInitialStationIndex(stations, initState.radioStationParam)
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setRadioStationsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Trigger a soft double-pulse distant lightning flash in Rainy Night mode
   const triggerLightningVisual = useCallback((strength = 0.75) => {
     if (lightningDecayRef.current) clearTimeout(lightningDecayRef.current)
     setLightningFlash(strength)
@@ -122,25 +198,55 @@ export default function App() {
     }, 110)
   }, [])
 
+  // Trigger a gentle snow swirl pulse when a Winter Window Gust sweeps past
+  const triggerWindGustVisual = useCallback((strength = 0.8) => {
+    if (gustDecayRef.current) clearTimeout(gustDecayRef.current)
+    setWindGustPulse(strength)
+    gustDecayRef.current = setTimeout(() => {
+      setWindGustPulse(strength * 0.45)
+      gustDecayRef.current = setTimeout(() => {
+        setWindGustPulse(0)
+      }, 1500)
+    }, 1400)
+  }, [])
+
   // Instantiate and cleanly dispose procedural AmbientAudioEngine
   useEffect(() => {
     const engine = new AmbientAudioEngine()
+    engine.setSeason(initState.season)
     engine.setRainLevel(initState.rain)
     engine.setFireLevel(initState.fire)
     engine.setOnLightning((strength) => triggerLightningVisual(strength))
+    engine.setOnWindGust((strength) => triggerWindGustVisual(strength))
     audioEngineRef.current = engine
+
+    if (import.meta.env.DEV) {
+      window.__getAmbientAudioDebug = () => engine.getDebugState()
+    }
 
     return () => {
       if (lightningDecayRef.current) clearTimeout(lightningDecayRef.current)
+      if (gustDecayRef.current) clearTimeout(gustDecayRef.current)
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
       if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current)
+      if (radioStallTimerRef.current) clearTimeout(radioStallTimerRef.current)
+      if (radioAutoRetryTimerRef.current) {
+        clearTimeout(radioAutoRetryTimerRef.current)
+      }
+      if (import.meta.env.DEV) {
+        delete window.__getAmbientAudioDebug
+      }
       engine.dispose()
       audioEngineRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [triggerLightningVisual])
+  }, [triggerLightningVisual, triggerWindGustVisual])
 
   // Synchronize audio parameters smoothly to AmbientAudioEngine
+  useEffect(() => {
+    audioEngineRef.current?.setSeason(season)
+  }, [season])
+
   useEffect(() => {
     audioEngineRef.current?.setRainLevel(rainLevel)
   }, [rainLevel])
@@ -166,12 +272,126 @@ export default function App() {
   }, [thunderEnabled])
 
   useEffect(() => {
+    audioEngineRef.current?.setGustsEnabled(gustsEnabled)
+  }, [gustsEnabled])
+
+  useEffect(() => {
     audioEngineRef.current?.setMuted(muted)
   }, [muted])
 
   useEffect(() => {
     audioEngineRef.current?.setSleepFade(sleepFade)
   }, [sleepFade])
+
+  // --- Reliable HTML5 <audio> Radio Playback Controller (no crossOrigin="anonymous") ---
+  const clearRadioWatchdogs = useCallback(() => {
+    if (radioStallTimerRef.current) {
+      clearTimeout(radioStallTimerRef.current)
+      radioStallTimerRef.current = null
+    }
+    if (radioAutoRetryTimerRef.current) {
+      clearTimeout(radioAutoRetryTimerRef.current)
+      radioAutoRetryTimerRef.current = null
+    }
+  }, [])
+
+  // Sync HTML5 radio volume with Radio Volume slider, Mute, and Sleep Timer fade
+  useEffect(() => {
+    const audio = radioAudioRef.current
+    if (!audio) return
+    audio.volume = muted ? 0 : Math.max(0, Math.min(1, radioVolume * sleepFade))
+  }, [radioVolume, muted, sleepFade])
+
+  // Start / retune / stop the Myanmar FM HTML5 audio stream
+  useEffect(() => {
+    const audio = radioAudioRef.current
+    if (!audio) return
+
+    clearRadioWatchdogs()
+
+    if (!hasEntered || !radioOn || !activeRadioUrl) {
+      audio.pause()
+      if (audio.hasAttribute('src')) {
+        audio.removeAttribute('src')
+        audio.load()
+      }
+      setRadioStatus('off')
+      return
+    }
+
+    let cancelled = false
+    setRadioStatus('tuning')
+    audioEngineRef.current?.playRadioTuneStatic()
+
+    const handleFailureOrStall = () => {
+      if (cancelled) return
+      clearRadioWatchdogs()
+      setRadioStatus('weak')
+
+      // Gracefully auto-advance across up to 3 preset stations if stream is down
+      if (
+        !radioCustomStream &&
+        radioStations.length > 1 &&
+        radioAutoRetryCountRef.current < Math.min(3, radioStations.length - 1)
+      ) {
+        radioAutoRetryCountRef.current += 1
+        radioAutoRetryTimerRef.current = setTimeout(() => {
+          if (cancelled) return
+          setRadioStationIndex((idx) => (idx + 1) % radioStations.length)
+        }, 1800)
+      }
+    }
+
+    const onPlaying = () => {
+      if (cancelled) return
+      clearRadioWatchdogs()
+      radioAutoRetryCountRef.current = 0
+      setRadioStatus('playing')
+    }
+
+    const onError = () => {
+      handleFailureOrStall()
+    }
+
+    const onWaitingOrStalled = () => {
+      if (cancelled) return
+      if (!radioStallTimerRef.current) {
+        radioStallTimerRef.current = setTimeout(() => {
+          handleFailureOrStall()
+        }, 6000)
+      }
+    }
+
+    audio.addEventListener('playing', onPlaying)
+    audio.addEventListener('error', onError)
+    audio.addEventListener('stalled', onWaitingOrStalled)
+    audio.addEventListener('waiting', onWaitingOrStalled)
+
+    // 6-second initial connect watchdog
+    radioStallTimerRef.current = setTimeout(() => {
+      handleFailureOrStall()
+    }, 6000)
+
+    audio.volume = muted ? 0 : Math.max(0, Math.min(1, radioVolume * sleepFade))
+    audio.src = activeRadioUrl
+    audio.load()
+    const playPromise = audio.play()
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        // Let error/watchdog handle stream errors; ignore AbortError from fast switching
+      })
+    }
+
+    return () => {
+      cancelled = true
+      clearRadioWatchdogs()
+      audio.removeEventListener('playing', onPlaying)
+      audio.removeEventListener('error', onError)
+      audio.removeEventListener('stalled', onWaitingOrStalled)
+      audio.removeEventListener('waiting', onWaitingOrStalled)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasEntered, radioOn, activeRadioUrl, radioTuneNonce])
 
   // Auto-fade floating dock after mouse inactivity when no panel is open
   const resetInactivityTimer = useCallback(() => {
@@ -199,7 +419,7 @@ export default function App() {
     }
   }, [hasEntered, zenMode, resetInactivityTimer])
 
-  // Sleep Timer countdown & smooth drift-off fade curve
+  // Sleep Timer countdown & smooth drift-off fade curve (includes Radio!)
   useEffect(() => {
     if (!sleepActive || sleepTotalSec <= 0) return
 
@@ -207,14 +427,11 @@ export default function App() {
       const remaining = Math.max(0, (sleepEndAtRef.current - Date.now()) / 1000)
       setSleepRemainingSec(remaining)
 
-      // For the 10-second demo, fade gently over the entire 10s so the user can watch
-      // the full drift-off sequence; for longer timers, fade smoothly over the last 25% (up to 4 min).
       const fadeWindow =
         sleepTotalSec <= 15 ? sleepTotalSec : Math.min(240, sleepTotalSec * 0.25)
 
       if (remaining <= fadeWindow) {
         const linear = Math.max(0, remaining / fadeWindow)
-        // Smooth ease-out curve for cozy dimming
         setSleepFade(linear * linear * (3 - 2 * linear))
       } else {
         setSleepFade(1)
@@ -225,6 +442,7 @@ export default function App() {
         setSleepFinished(true)
         setSleepFade(0)
         setTvPower(false)
+        setRadioOn(false)
         setActivePanel(null)
       }
     }
@@ -236,10 +454,116 @@ export default function App() {
 
   // --- Handlers ---
 
+  const balanceTvForRadio = useCallback(() => {
+    if (tvPower && !tvMuted) {
+      setTvMuted(true)
+      showToast('TV muted for radio — you can unmute anytime')
+    }
+  }, [tvPower, tvMuted, showToast])
+
   const handleEnterRoom = async () => {
     setHasEntered(true)
+    if (radioOn && tvPower && !tvMuted) {
+      setTvMuted(true)
+    }
     await audioEngineRef.current?.start()
   }
+
+  const handleSeasonChange = useCallback(
+    (nextSeason) => {
+      if (nextSeason === season) return
+      setSeason(nextSeason)
+      setLightningFlash(0)
+      setWindGustPulse(0)
+      showToast(
+        nextSeason === 'winter'
+          ? 'Winter Snow — quiet snowdrifts outside'
+          : 'Rainy Night — soft rain against the glass'
+      )
+    },
+    [season, showToast]
+  )
+
+  const handleToggleRadioPower = useCallback(() => {
+    radioAutoRetryCountRef.current = 0
+    setRadioOn((prev) => {
+      const next = !prev
+      if (next) {
+        balanceTvForRadio()
+      }
+      return next
+    })
+  }, [balanceTvForRadio])
+
+  const handleSelectRadioStation = useCallback(
+    (idx) => {
+      radioAutoRetryCountRef.current = 0
+      setRadioCustomStream(null)
+      setRadioStationIndex(idx)
+      setRadioTuneNonce((n) => n + 1)
+      if (!radioOn) {
+        setRadioOn(true)
+        balanceTvForRadio()
+      }
+    },
+    [radioOn, balanceTvForRadio]
+  )
+
+  const handlePrevRadioStation = useCallback(() => {
+    if (!radioStations.length) return
+    radioAutoRetryCountRef.current = 0
+    setRadioCustomStream(null)
+    setRadioStationIndex(
+      (idx) => (idx - 1 + radioStations.length) % radioStations.length
+    )
+    setRadioTuneNonce((n) => n + 1)
+    if (!radioOn) {
+      setRadioOn(true)
+      balanceTvForRadio()
+    }
+  }, [radioStations.length, radioOn, balanceTvForRadio])
+
+  const handleNextRadioStation = useCallback(() => {
+    if (!radioStations.length) return
+    radioAutoRetryCountRef.current = 0
+    setRadioCustomStream(null)
+    setRadioStationIndex((idx) => (idx + 1) % radioStations.length)
+    setRadioTuneNonce((n) => n + 1)
+    if (!radioOn) {
+      setRadioOn(true)
+      balanceTvForRadio()
+    }
+  }, [radioStations.length, radioOn, balanceTvForRadio])
+
+  const handleLoadCustomRadioStream = useCallback(
+    (rawUrl) => {
+      const valid = parseCustomStreamUrl(rawUrl)
+      if (!valid) return false
+      radioAutoRetryCountRef.current = 0
+      setRadioCustomStream(valid)
+      setRadioTuneNonce((n) => n + 1)
+      if (!radioOn) {
+        setRadioOn(true)
+        balanceTvForRadio()
+      } else {
+        showToast('Tuning vintage radio to custom stream')
+      }
+      return true
+    },
+    [radioOn, balanceTvForRadio, showToast]
+  )
+
+  const handleClearCustomRadioStream = useCallback(() => {
+    radioAutoRetryCountRef.current = 0
+    setRadioCustomStream(null)
+    setRadioTuneNonce((n) => n + 1)
+  }, [])
+
+  const handleToggleRadioTunerFromMantel = useCallback(() => {
+    setZenMode(false)
+    setDockVisible(true)
+    setActivePanel((prev) => (prev === 'radio' ? null : 'radio'))
+  }, [])
 
   const handleSelectMood = (nextMoodId) => {
     setMood(nextMoodId)
@@ -280,6 +604,11 @@ export default function App() {
   const handleClearCustomUrl = () => {
     setCustomVideoId(null)
     setCustomPlaylistId(null)
+  }
+
+  const handleTvVolumeChange = (val) => {
+    setTvVolume(val)
+    if (tvMuted && val > 0) setTvMuted(false)
   }
 
   const handleLampChange = useCallback((nextState) => {
@@ -352,13 +681,16 @@ export default function App() {
       videoId: activeVideoId,
       playlistId: customPlaylistId,
       mood,
+      season,
       rain: rainLevel,
       fire: fireLevel,
       lamp: lampState,
       dim: roomDim,
+      radioOn,
+      radioStationName: activeRadioStation?.name || '',
+      radioCustomStream,
     })
 
-    // Sync browser URL cleanly without reloading
     try {
       window.history.replaceState(null, '', shareUrl)
     } catch {
@@ -376,7 +708,6 @@ export default function App() {
     }
 
     if (!copied) {
-      // Graceful fallback copy textarea
       try {
         const el = document.createElement('textarea')
         el.value = shareUrl
@@ -396,17 +727,25 @@ export default function App() {
     setTimeout(() => setJustCopied(false), 2200)
     showToast(
       copied
-        ? 'Vibe link copied — share this rainy night'
+        ? season === 'winter'
+          ? 'Vibe link copied — share this snowy evening'
+          : 'Vibe link copied — share this rainy night'
         : 'Vibe URL updated in your address bar'
     )
   }
 
-  // Quiet keyboard shortcuts (H = Zen UI, L = Lamp, M = Mute)
+  // Quiet keyboard shortcuts (H = Zen UI, L = Lamp, M = Mute, R = Radio Tuner)
   useEffect(() => {
     if (!hasEntered) return
     const onKeyDown = (e) => {
       const tag = e.target?.tagName?.toLowerCase()
-      if (tag === 'input' || tag === 'textarea' || e.metaKey || e.ctrlKey || e.altKey) {
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey
+      ) {
         return
       }
       if (e.key === 'h' || e.key === 'H') {
@@ -416,13 +755,15 @@ export default function App() {
         handleCycleLamp()
       } else if (e.key === 'm' || e.key === 'M') {
         setMuted((m) => !m)
+      } else if (e.key === 'r' || e.key === 'R') {
+        handleToggleRadioTunerFromMantel()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [hasEntered, handleCycleLamp])
+  }, [hasEntered, handleCycleLamp, handleToggleRadioTunerFromMantel])
 
-  // Derived lighting multipliers
+  const isWinter = season === 'winter'
   const effectiveFire = (FIRE_INTENSITY_MAP[fireLevel] ?? 0.78) * sleepFade
   const effectiveLamp = (LAMP_BRIGHTNESS_MAP[lampState] ?? 1) * sleepFade
   const dimmerOpacity = Math.min(
@@ -432,16 +773,28 @@ export default function App() {
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#0b101b] select-none">
+      {/* Hidden standard HTML5 audio element for live Myanmar FM radio (no crossOrigin attribute) */}
+      <audio ref={radioAudioRef} preload="none" />
+
       {/* ================================================================ */}
       {/* LAYER 1: BEDROOM ARCHITECTURE (Back Wall, Floorboards, Baseboard) */}
       {/* ================================================================ */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-        {/* Matte pale late-night bedroom back wall */}
+        {/* Matte pale late-night bedroom back wall (smoothly shifts slightly crisper silver-blue in Winter) */}
         <div
-          className="absolute inset-x-0 top-0 h-[69%] transition-colors duration-1000"
+          className="absolute inset-x-0 top-0 h-[69%] transition-opacity duration-1000"
           style={{
             background:
               'linear-gradient(180deg, #0d1422 0%, #141d2e 52%, #182032 100%)',
+            opacity: isWinter ? 0 : 1,
+          }}
+        />
+        <div
+          className="absolute inset-x-0 top-0 h-[69%] transition-opacity duration-1000"
+          style={{
+            background:
+              'linear-gradient(180deg, #0e1627 0%, #162236 52%, #1a2539 100%)',
+            opacity: isWinter ? 1 : 0,
           }}
         />
 
@@ -465,7 +818,6 @@ export default function App() {
               'linear-gradient(180deg, #121622 0%, #171a26 42%, #10131d 100%)',
           }}
         >
-          {/* Subtle wood floorboard seams */}
           <div
             className="absolute inset-0 opacity-25"
             style={{
@@ -474,7 +826,6 @@ export default function App() {
             }}
           />
 
-          {/* Cozy woven bedroom rug under the TV console & sleeping pets */}
           <div
             className="absolute left-1/2 -translate-x-1/2 top-[10%] w-[78%] max-w-[980px] h-[68%] rounded-[48%]"
             style={{
@@ -491,12 +842,10 @@ export default function App() {
             className="w-full h-12 opacity-65"
             aria-hidden="true"
           >
-            {/* Tiny books & trailing pothos plant silhouette */}
             <rect x="28" y="21" width="9" height="22" rx="1" fill="#2d364a" />
             <rect x="39" y="17" width="8" height="26" rx="1" fill="#46393c" />
             <rect x="49" y="24" width="7" height="19" rx="1" fill="#3a4356" />
             <rect x="59" y="34" width="26" height="9" rx="1" fill="#2e3545" />
-            {/* Small ceramic pot & subtle vine */}
             <path d="M202 28 L220 28 L218 43 L204 43 Z" fill="#2d3444" />
             <path
               d="M211 28 C214 19, 224 19, 226 29 C229 38, 226 46, 222 50"
@@ -507,24 +856,25 @@ export default function App() {
             />
             <circle cx="225" cy="34" r="3" fill="#394d50" />
             <circle cx="222" cy="43" r="2.6" fill="#394d50" />
-            {/* Minimal timber floating shelf */}
             <rect x="10" y="42" width="240" height="5" rx="2" fill="#2d2629" />
           </svg>
         </div>
 
-        {/* Subtle Mood Ambient Room Tint & Lighting Warmth Wash */}
+        {/* Subtle Mood & Winter Silver-Blue Ambient Room Tint Wash */}
         <div
           className="absolute inset-0 transition-all duration-1000"
           style={{
-            background: `radial-gradient(ellipse 90% 80% at 50% 45%, ${currentMood.roomTint}, transparent 75%), radial-gradient(circle at 75% 70%, ${currentMood.warmthOverlay}, transparent 65%)`,
+            background: isWinter
+              ? `radial-gradient(ellipse 85% 75% at 22% 32%, rgba(176, 206, 244, 0.08), transparent 70%), radial-gradient(ellipse 90% 80% at 50% 45%, ${currentMood.roomTint}, transparent 75%), radial-gradient(circle at 78% 66%, ${currentMood.warmthOverlay}, transparent 65%)`
+              : `radial-gradient(ellipse 90% 80% at 50% 45%, ${currentMood.roomTint}, transparent 75%), radial-gradient(circle at 75% 70%, ${currentMood.warmthOverlay}, transparent 65%)`,
           }}
         />
 
-        {/* Subtle room-wide distant lightning moonlight pulse (Heavy Downpour) */}
+        {/* Subtle room-wide distant lightning moonlight pulse (Rain Heavy Downpour) */}
         <div
           className="absolute inset-0 transition-opacity duration-150"
           style={{
-            opacity: lightningFlash * 0.24,
+            opacity: isWinter ? 0 : lightningFlash * 0.24,
             background:
               'radial-gradient(ellipse 75% 85% at 18% 34%, rgba(210, 226, 248, 0.55), transparent 72%)',
           }}
@@ -538,7 +888,7 @@ export default function App() {
       {/* LAYER 2: MIDGROUND ROOM ELEMENTS (Window, Bedroom TV, Fireplace) */}
       {/* ================================================================ */}
 
-      {/* Left: Hero Rainy Window */}
+      {/* Left: Hero Rainy / Snowy Window */}
       <div
         className="
           absolute z-10
@@ -548,13 +898,15 @@ export default function App() {
         "
       >
         <RainWindow
+          season={season}
           rainLevel={rainLevel}
           lightningFlash={lightningFlash}
+          windGust={windGustPulse}
           onCycleRain={handleCycleRain}
         />
       </div>
 
-      {/* Right Corner: Crackling Hearth Fireplace */}
+      {/* Right Corner: Crackling Hearth Fireplace + Vintage Tabletop Radio on Mantelpiece */}
       <div
         className="
           absolute z-10
@@ -567,6 +919,13 @@ export default function App() {
           fireLevel={fireLevel}
           sleepFade={sleepFade}
           onCycleFire={handleCycleFire}
+          radioOn={radioOn}
+          radioStatus={radioStatus}
+          activeStation={activeRadioStation}
+          customStreamUrl={radioCustomStream}
+          stationIndex={radioStationIndex}
+          totalStations={radioStations.length}
+          onToggleRadioTuner={handleToggleRadioTunerFromMantel}
         />
       </div>
 
@@ -596,7 +955,7 @@ export default function App() {
           hasEntered={hasEntered}
           tvPower={tvPower}
           tvVolume={tvVolume}
-          muted={muted}
+          muted={muted || tvMuted}
           sleepFade={sleepFade}
           scanlines={scanlines}
           onPlayingChange={setTvPlaying}
@@ -631,12 +990,10 @@ export default function App() {
               <stop offset="100%" stopColor="#0b101b" />
             </linearGradient>
           </defs>
-          {/* Soft rumpled comforter silhouette across the lower foreground */}
           <path
             d="M0 120 Q210 72 470 112 T980 102 T1440 88 L1440 220 L0 220 Z"
             fill="url(#duvetGrad)"
           />
-          {/* Subtle quilted fold highlight */}
           <path
             d="M0 122 Q210 74 470 114 T980 104 T1440 90"
             fill="none"
@@ -645,7 +1002,6 @@ export default function App() {
           />
         </svg>
 
-        {/* Subtle warm pale-yellow lamplight catching the left duvet edge */}
         <div
           className="absolute bottom-0 left-0 w-[44%] h-full transition-opacity duration-700"
           style={{
@@ -668,6 +1024,7 @@ export default function App() {
       >
         <BedsideTable
           lampState={lampState}
+          season={season}
           sleepFade={sleepFade}
           onToggleLamp={handleCycleLamp}
           onRefreshTea={handleRefreshTea}
@@ -685,6 +1042,7 @@ export default function App() {
         "
       >
         <SleepingPets
+          season={season}
           fireIntensity={effectiveFire}
           lampBrightness={effectiveLamp}
           onPetInteract={handlePetInteract}
@@ -707,7 +1065,6 @@ export default function App() {
       {/* LAYER 5: MINIMAL AMBIENT HEADER, TOAST & AUTO-HIDING DOCK        */}
       {/* ================================================================ */}
 
-      {/* Whisper-quiet top-left header (fades cleanly with dock & hidden in Zen) */}
       {hasEntered && !zenMode && (
         <header
           className={`pointer-events-none fixed top-3 left-4 sm:top-4 sm:left-5 z-40 transition-opacity duration-500 ${
@@ -718,6 +1075,20 @@ export default function App() {
             <h1 className="font-editorial text-base sm:text-lg tracking-wide text-slate-200/80">
               Midnight Rain Room
             </h1>
+            {isWinter && (
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-blue-200/12 border border-blue-200/20 px-2 py-0.5 text-[10px] text-blue-100/85">
+                <Snowflake className="h-2.5 w-2.5" />
+                Winter
+              </span>
+            )}
+            {radioOn && (
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-amber-200/12 border border-amber-200/20 px-2 py-0.5 text-[10px] text-amber-100/90">
+                <Radio className="h-2.5 w-2.5" />
+                {radioCustomStream
+                  ? 'Custom FM'
+                  : activeRadioStation?.name || 'Myanmar FM'}
+              </span>
+            )}
             {sleepActive && (
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-200/12 border border-indigo-200/20 px-2 py-0.5 text-[10px] font-mono-readout text-indigo-100/85">
                 <Moon className="h-2.5 w-2.5" />
@@ -743,14 +1114,14 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#11192b]/88 backdrop-blur-xl border border-amber-100/20 px-4 py-1.5 text-xs text-amber-100/95 shadow-[0_10px_30px_rgba(2,5,12,0.75)] flex items-center gap-2"
+          className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#11192b]/88 backdrop-blur-xl border border-amber-100/20 px-4 py-1.5 text-xs text-amber-100/95 shadow-[0_10px_30px_rgba(2,5,12,0.75)] flex items-center gap-2 max-w-[92vw]"
         >
-          <Sparkles className="h-3.5 w-3.5 text-amber-200/80" />
-          <span>{toastMsg}</span>
+          <Sparkles className="h-3.5 w-3.5 text-amber-200/80 shrink-0" />
+          <span className="truncate">{toastMsg}</span>
         </div>
       )}
 
-      {/* Peaceful Sleep-Finished Prompt (click to gently wake the room back up) */}
+      {/* Peaceful Sleep-Finished Prompt */}
       {hasEntered && sleepFinished && (
         <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none">
           <div className="pointer-events-auto rounded-2xl bg-slate-950/65 backdrop-blur-md border border-slate-200/10 px-6 py-5 text-center shadow-2xl max-w-xs">
@@ -759,7 +1130,7 @@ export default function App() {
               Goodnight.
             </p>
             <p className="mt-1 text-xs text-slate-400/85">
-              The lamp, fireplace, and TV have faded out softly.
+              The lamp, fireplace, radio, and TV have faded out softly.
             </p>
             <button
               type="button"
@@ -783,6 +1154,8 @@ export default function App() {
           }}
           activePanel={activePanel}
           onActivePanelChange={setActivePanel}
+          season={season}
+          onSeasonChange={handleSeasonChange}
           mood={mood}
           onSelectMood={handleSelectMood}
           currentChannel={currentChannel}
@@ -807,6 +1180,21 @@ export default function App() {
           onLampStateChange={handleLampChange}
           roomDim={roomDim}
           onRoomDimChange={setRoomDim}
+          radioOn={radioOn}
+          radioStatus={radioStatus}
+          radioStations={radioStations}
+          radioStationsLoading={radioStationsLoading}
+          radioStationIndex={radioStationIndex}
+          activeRadioStation={activeRadioStation}
+          radioCustomStream={radioCustomStream}
+          radioVolume={radioVolume}
+          onToggleRadioPower={handleToggleRadioPower}
+          onSelectRadioStation={handleSelectRadioStation}
+          onPrevRadioStation={handlePrevRadioStation}
+          onNextRadioStation={handleNextRadioStation}
+          onRadioVolumeChange={setRadioVolume}
+          onLoadCustomRadioStream={handleLoadCustomRadioStream}
+          onClearCustomRadioStream={handleClearCustomRadioStream}
           rainVolume={rainVolume}
           onRainVolumeChange={setRainVolume}
           fireVolume={fireVolume}
@@ -816,8 +1204,13 @@ export default function App() {
           thunderEnabled={thunderEnabled}
           onThunderToggle={() => setThunderEnabled((t) => !t)}
           onTestThunder={() => audioEngineRef.current?.triggerDistantThunder()}
+          gustsEnabled={gustsEnabled}
+          onGustsToggle={() => setGustsEnabled((g) => !g)}
+          onTestGust={() => audioEngineRef.current?.triggerWindowGust()}
           tvVolume={tvVolume}
-          onTvVolumeChange={setTvVolume}
+          onTvVolumeChange={handleTvVolumeChange}
+          tvMuted={tvMuted}
+          onTvMutedToggle={() => setTvMuted((m) => !m)}
           muted={muted}
           onMutedToggle={() => setMuted((m) => !m)}
           tvPower={tvPower}
@@ -843,7 +1236,6 @@ export default function App() {
       {!hasEntered && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#070b14]/64 backdrop-blur-[5px] px-4">
           <div className="relative w-full max-w-md rounded-3xl bg-[#101828]/78 backdrop-blur-2xl border border-slate-200/[0.13] px-8 py-9 text-center shadow-[0_28px_72px_rgba(2,5,12,0.85)]">
-            {/* Soft pale-yellow top aura */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 w-56 h-24 rounded-full blur-2xl"
@@ -855,7 +1247,11 @@ export default function App() {
 
             <div className="relative z-10 flex flex-col items-center">
               <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-full bg-slate-800/75 border border-slate-200/12 text-[#f4e4b4] shadow-[0_0_24px_rgba(244,228,180,0.16)]">
-                <CloudRain className="h-5 w-5" />
+                {isWinter ? (
+                  <Snowflake className="h-5 w-5 text-blue-200" />
+                ) : (
+                  <CloudRain className="h-5 w-5" />
+                )}
               </div>
 
               <p className="text-[11px] uppercase tracking-[0.26em] text-slate-400/85">
@@ -863,14 +1259,14 @@ export default function App() {
               </p>
 
               <h2 className="mt-2.5 font-editorial text-2xl sm:text-[28px] font-light text-slate-100 leading-snug">
-                It&apos;s raining outside.
+                {isWinter ? "It's snowing outside." : "It's raining outside."}
                 <br />
                 <span className="italic text-[#f3e4bc]">Ready to unwind?</span>
               </h2>
 
               <p className="mt-3 text-xs sm:text-[13px] text-slate-400/90 leading-relaxed max-w-xs">
-                Warm tea under a pale bedside lamp, a quiet fireplace, sleeping
-                pets, and something gentle on the TV.
+                Warm tea under a pale bedside lamp, a crackling hearth with
+                vintage Myanmar FM radio, sleeping pets, and gentle midnight TV.
               </p>
 
               {initialParsed.hasSharedParams && (
@@ -889,11 +1285,15 @@ export default function App() {
               </button>
 
               <p className="mt-4 text-[11px] text-slate-500">
-                Synthesizes live rain &amp; hearth audio · Press{' '}
+                Synthesizes live weather &amp; hearth audio · Press{' '}
                 <kbd className="rounded bg-slate-800/80 px-1 py-0.5 font-mono-readout text-[10px] text-slate-400">
                   H
                 </kbd>{' '}
-                anytime for Zen mode
+                for Zen or{' '}
+                <kbd className="rounded bg-slate-800/80 px-1 py-0.5 font-mono-readout text-[10px] text-slate-400">
+                  R
+                </kbd>{' '}
+                for Radio
               </p>
             </div>
           </div>

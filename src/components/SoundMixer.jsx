@@ -1,4 +1,13 @@
-import { CloudLightning, CloudRain, Flame, Tv, Volume2, VolumeX } from 'lucide-react'
+import {
+  CloudLightning,
+  CloudRain,
+  Flame,
+  Radio,
+  Tv,
+  Volume2,
+  VolumeX,
+  Wind,
+} from 'lucide-react'
 
 function SliderRow({
   icon: Icon,
@@ -40,6 +49,7 @@ function SliderRow({
 }
 
 export default function SoundMixer({
+  season = 'rain',
   rainVolume,
   onRainVolumeChange,
   fireVolume,
@@ -49,20 +59,34 @@ export default function SoundMixer({
   thunderEnabled,
   onThunderToggle,
   onTestThunder,
+  gustsEnabled,
+  onGustsToggle,
+  onTestGust,
   tvVolume,
   onTvVolumeChange,
+  tvMuted = false,
+  onTvMutedToggle,
+  radioOn = false,
+  radioVolume = 0.58,
+  onRadioVolumeChange,
+  onToggleRadioPower,
   muted,
   onMutedToggle,
 }) {
+  const isWinter = season === 'winter'
+  const accentEnabled = isWinter ? gustsEnabled : thunderEnabled
+
   return (
-    <div className="w-[300px] sm:w-[324px] space-y-4">
+    <div className="w-[304px] sm:w-[334px] space-y-4">
       <div className="flex items-center justify-between border-b border-slate-200/10 pb-2.5">
         <div>
           <h3 className="text-xs font-medium tracking-wide uppercase text-slate-300">
             Sound Mixer
           </h3>
           <p className="text-[11px] text-slate-400/80 mt-0.5">
-            Procedural Web Audio layers — balanced for sleep
+            {isWinter
+              ? 'Winter wind, hearth fire, radio & TV'
+              : 'Procedural rain, hearth fire, radio & TV'}
           </p>
         </div>
         <button
@@ -95,15 +119,56 @@ export default function SoundMixer({
           label="TV Audio"
           value={tvVolume}
           onChange={onTvVolumeChange}
+          disabled={tvMuted}
           accentClass="text-amber-100/85"
+          extraRight={
+            onTvMutedToggle && (
+              <button
+                type="button"
+                onClick={onTvMutedToggle}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium border transition cursor-pointer ${
+                  tvMuted
+                    ? 'bg-amber-200/15 border-amber-200/30 text-amber-100'
+                    : 'bg-slate-800/60 border-slate-300/10 text-slate-400 hover:text-slate-200'
+                }`}
+                title={tvMuted ? 'Unmute TV audio' : 'Mute TV audio'}
+              >
+                {tvMuted ? 'Unmute' : 'On'}
+              </button>
+            )
+          }
         />
 
         <SliderRow
-          icon={CloudRain}
-          label="Rain on Window"
+          icon={Radio}
+          label="Mantel Radio"
+          value={radioVolume}
+          onChange={onRadioVolumeChange}
+          disabled={!radioOn}
+          accentClass="text-amber-200/90"
+          extraRight={
+            onToggleRadioPower && (
+              <button
+                type="button"
+                onClick={onToggleRadioPower}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium border transition cursor-pointer ${
+                  radioOn
+                    ? 'bg-amber-200/15 border-amber-200/30 text-amber-100'
+                    : 'bg-slate-800/60 border-slate-300/10 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {radioOn ? 'On' : 'Off'}
+              </button>
+            )
+          }
+        />
+
+        <SliderRow
+          icon={isWinter ? Wind : CloudRain}
+          label={isWinter ? 'Winter Night Wind' : 'Rain on Window'}
           value={rainVolume}
           onChange={onRainVolumeChange}
-          accentClass="text-sky-200/80"
+          accentClass={isWinter ? 'text-blue-200/85' : 'text-sky-200/80'}
         />
 
         <SliderRow
@@ -115,34 +180,38 @@ export default function SoundMixer({
         />
 
         <SliderRow
-          icon={CloudLightning}
-          label="Distant Thunder"
+          icon={isWinter ? Wind : CloudLightning}
+          label={isWinter ? 'Window Gusts' : 'Distant Thunder'}
           value={thunderVolume}
           onChange={onThunderVolumeChange}
-          disabled={!thunderEnabled}
-          accentClass="text-indigo-200/80"
+          disabled={!accentEnabled}
+          accentClass={isWinter ? 'text-sky-200/85' : 'text-indigo-200/80'}
           extraRight={
             <div className="flex items-center gap-1.5">
-              {thunderEnabled && onTestThunder && (
+              {accentEnabled && (isWinter ? onTestGust : onTestThunder) && (
                 <button
                   type="button"
-                  onClick={onTestThunder}
+                  onClick={isWinter ? onTestGust : onTestThunder}
                   className="rounded px-1.5 py-0.5 text-[10px] text-slate-300/80 hover:text-amber-100 bg-slate-800/70 hover:bg-slate-700/70 border border-slate-200/10 transition cursor-pointer"
-                  title="Trigger a gentle distant rumble"
+                  title={
+                    isWinter
+                      ? 'Trigger a gentle winter wind gust'
+                      : 'Trigger a gentle distant rumble'
+                  }
                 >
-                  Rumble
+                  {isWinter ? 'Gust' : 'Rumble'}
                 </button>
               )}
               <button
                 type="button"
-                onClick={onThunderToggle}
+                onClick={isWinter ? onGustsToggle : onThunderToggle}
                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium border transition cursor-pointer ${
-                  thunderEnabled
+                  accentEnabled
                     ? 'bg-indigo-200/15 border-indigo-200/30 text-indigo-100'
                     : 'bg-slate-800/60 border-slate-300/10 text-slate-400'
                 }`}
               >
-                {thunderEnabled ? 'On' : 'Off'}
+                {accentEnabled ? 'On' : 'Off'}
               </button>
             </div>
           }

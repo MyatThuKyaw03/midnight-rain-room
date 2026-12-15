@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export default function SleepingPets({
+  season = 'rain',
   fireIntensity = 0.78,
   lampBrightness = 1,
   onPetInteract,
@@ -377,6 +378,36 @@ export default function SleepingPets({
               fill="#464d63"
             />
           </g>
+        </g>
+
+        {/* Cozy Winter Draped Knit Blanket Fold Accent tucked warmly around the pets */}
+        <g
+          className="pointer-events-none"
+          style={{
+            opacity: season === 'winter' ? 1 : 0,
+            transition: 'opacity 1000ms ease',
+          }}
+        >
+          <path
+            d="M44 139 C78 128, 128 134, 178 130 C230 126, 286 124, 326 137 C318 153, 254 159, 184 158 C110 158, 56 152, 44 139 Z"
+            fill="#3b4158"
+            opacity="0.92"
+          />
+          <path
+            d="M52 140 C92 131, 134 136, 180 132 C232 128, 284 127, 320 138"
+            fill="none"
+            stroke="#c7d2e4"
+            strokeWidth="1.6"
+            strokeDasharray="4 4"
+            opacity="0.28"
+          />
+          <path
+            d="M72 148 C126 142, 224 140, 298 147"
+            fill="none"
+            stroke="#e8c89c"
+            strokeWidth="1.2"
+            opacity={0.14 + fireIntensity * 0.16}
+          />
         </g>
       </svg>
     </div>

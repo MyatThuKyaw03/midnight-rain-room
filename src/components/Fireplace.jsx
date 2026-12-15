@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import MantelRadio from './MantelRadio'
 
 const FIRE_INTENSITY = {
   off: 0,
@@ -11,6 +12,13 @@ export default function Fireplace({
   fireLevel = 'cozy',
   sleepFade = 1,
   onCycleFire,
+  radioOn = false,
+  radioStatus = 'off',
+  activeStation = null,
+  customStreamUrl = null,
+  stationIndex = 0,
+  totalStations = 3,
+  onToggleRadioTuner,
   className = '',
 }) {
   const canvasRef = useRef(null)
@@ -268,21 +276,8 @@ export default function Fireplace({
         }}
       />
 
-      {/* Cozy Corner Hearth Structure */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onCycleFire}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onCycleFire?.()
-          }
-        }}
-        title="Corner fireplace — click to adjust flame warmth"
-        aria-label="Corner fireplace — click to cycle fire intensity"
-        className="group relative w-full h-full cursor-pointer flex flex-col justify-end focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-100/45 rounded-t-[4px]"
-      >
+      {/* Cozy Corner Hearth Structure (Mantel Radio & Hearth Firebox as clean non-nested siblings) */}
+      <div className="relative w-full h-full flex flex-col justify-end">
         {/* Chimney Breast (upper subtle muted plaster body) */}
         <div className="relative mx-auto w-[86%] flex-1 rounded-t-[4px] bg-gradient-to-b from-[#1a202e] via-[#1f2432] to-[#232634] border-x border-slate-300/[0.06] shadow-[-12px_0_30px_rgba(5,8,16,0.5)]">
           {/* Faint warm upward bounce onto chimney breast */}
@@ -296,43 +291,67 @@ export default function Fireplace({
             }}
           />
 
-          {/* Small cozy framed art + dried stems on mantel */}
+          {/* Subtle mantel artwork (left) & bud vase (far right) framing the vintage radio */}
           <svg
             viewBox="0 0 180 70"
             className="absolute bottom-0 left-0 right-0 w-full h-[64px] pointer-events-none"
             aria-hidden="true"
           >
-            {/* Leaning minimal moonlit hill print */}
+            {/* Leaning minimal moonlit hill print tucked cleanly left of radio */}
             <rect
-              x="24"
-              y="18"
-              width="44"
-              height="52"
+              x="5"
+              y="24"
+              width="31"
+              height="46"
               rx="2"
               fill="#191e2a"
               stroke="#3a3536"
-              strokeWidth="2.5"
+              strokeWidth="2.1"
             />
-            <rect x="29" y="23" width="34" height="42" fill="#212838" />
-            <circle cx="51" cy="34" r="4" fill="#d8cca8" opacity="0.55" />
-            <path d="M29 53 Q42 44 63 54 L63 65 L29 65 Z" fill="#171e2c" />
+            <rect x="9" y="28" width="23" height="38" fill="#212838" />
+            <circle cx="24" cy="37" r="3" fill="#d8cca8" opacity="0.55" />
+            <path d="M9 54 Q19 47 32 55 L32 66 L9 66 Z" fill="#171e2c" />
 
-            {/* Unlit pillar candles */}
-            <rect x="118" y="42" width="11" height="28" rx="1.5" fill="#d7ceb8" opacity="0.48" />
-            <rect x="133" y="50" width="9" height="20" rx="1.5" fill="#c8beaa" opacity="0.4" />
-            {/* Small ceramic bud vase with dried twig */}
-            <path d="M148 56 C148 48 158 48 158 56 L156 70 L150 70 Z" fill="#3b363a" />
-            <path d="M153 50 Q157 34 164 26" stroke="#5c534f" strokeWidth="1.2" fill="none" />
-            <circle cx="160" cy="34" r="2.2" fill="#776d63" opacity="0.65" />
-            <circle cx="164" cy="27" r="2" fill="#776d63" opacity="0.6" />
+            {/* Small ceramic bud vase with dried twig on far right edge */}
+            <path d="M161 57 C161 50 169 50 169 57 L167 70 L163 70 Z" fill="#3b363a" />
+            <path d="M165 51 Q168 37 173 30" stroke="#5c534f" strokeWidth="1.2" fill="none" />
+            <circle cx="170" cy="37" r="1.9" fill="#776d63" opacity="0.65" />
+            <circle cx="173.5" cy="31" r="1.7" fill="#776d63" opacity="0.6" />
           </svg>
+
+          {/* Vintage Wooden Tabletop Radio resting on the fireplace mantelpiece */}
+          <div className="absolute bottom-[-3px] left-[58%] -translate-x-1/2 z-20 w-[55%] max-w-[122px] min-w-[66px] aspect-[156/96]">
+            <MantelRadio
+              radioOn={radioOn}
+              radioStatus={radioStatus}
+              station={activeStation}
+              customStreamUrl={customStreamUrl}
+              stationIndex={stationIndex}
+              totalStations={totalStations}
+              sleepFade={sleepFade}
+              onClick={onToggleRadioTuner}
+            />
+          </div>
         </div>
 
-        {/* Wooden Mantel Shelf */}
-        <div className="relative z-10 w-full h-[14px] rounded-[3px] bg-gradient-to-b from-[#453630] via-[#312622] to-[#211917] shadow-[0_6px_14px_rgba(4,6,12,0.75)] border-t border-amber-100/10" />
+        {/* Cozy Wooden Mantelpiece Ledge */}
+        <div className="relative z-10 w-full h-[15px] rounded-[3px] bg-gradient-to-b from-[#544037] via-[#3a2c26] to-[#231a17] shadow-[0_6px_16px_rgba(4,6,12,0.78)] border-t border-amber-100/15" />
 
-        {/* Lower Fireplace Surround & Recessed Arched Firebox */}
-        <div className="relative mx-auto w-[92%] h-[58%] bg-gradient-to-b from-[#232632] via-[#1d202b] to-[#181b25] border-x border-slate-300/[0.06] px-4 pt-4 pb-2 flex flex-col justify-end shadow-[-10px_8px_28px_rgba(4,7,14,0.65)]">
+        {/* Interactive Lower Fireplace Surround & Recessed Arched Firebox */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onCycleFire}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onCycleFire?.()
+            }
+          }}
+          title="Corner fireplace — click to adjust flame warmth"
+          aria-label="Corner fireplace — click to cycle fire intensity"
+          className="group relative mx-auto w-[92%] h-[58%] cursor-pointer bg-gradient-to-b from-[#232632] via-[#1d202b] to-[#181b25] border-x border-slate-300/[0.06] px-4 pt-4 pb-2 flex flex-col justify-end shadow-[-10px_8px_28px_rgba(4,7,14,0.65)] focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-100/45"
+        >
           {/* Warm firelight tint on inner mantel surround */}
           <div
             aria-hidden="true"
@@ -401,15 +420,14 @@ export default function Fireplace({
               <rect x="129" y="67" width="3.5" height="14" rx="1" fill="#1b1a22" />
             </svg>
           </div>
+          {/* Subtle interactive hover whisper inside fireplace surround */}
+          <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 px-2.5 py-0.5 rounded-full bg-slate-950/75 backdrop-blur-sm border border-amber-200/15 text-[10px] tracking-wide text-amber-100/90 whitespace-nowrap">
+            {fireLabel}
+          </div>
         </div>
 
         {/* Stone Hearth Base Slab */}
         <div className="relative z-10 w-[104%] -ml-[2%] h-[11px] rounded-t-[3px] bg-gradient-to-b from-[#2f323e] to-[#1a1d26] border-t border-slate-200/10 shadow-[0_6px_16px_rgba(0,0,0,0.75)]" />
-
-        {/* Subtle interactive hover whisper */}
-        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-300 px-2.5 py-0.5 rounded-full bg-slate-950/70 backdrop-blur-sm border border-amber-200/15 text-[10px] tracking-wide text-amber-100/90 whitespace-nowrap">
-          {fireLabel}
-        </div>
       </div>
     </div>
   )
